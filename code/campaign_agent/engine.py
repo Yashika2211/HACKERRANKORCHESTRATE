@@ -13,6 +13,7 @@ class Plan:
     blocked: dict = field(default_factory=dict)      # (scope_id, ad_id) -> reason
     limits: dict = field(default_factory=dict)       # (scope_id, ad_id) -> active limit row
     checks: dict = field(default_factory=dict)       # (scope_id, ad_id) -> extra constraint results
+    blocks: list = field(default_factory=list)       # evaluated full-block options
 
 
 def value_per_outcome(request: Request, spec: Spec, ad_id: str) -> float | None:
@@ -62,6 +63,8 @@ def block_reason(tools, request: Request, spec: Spec, plan: Plan, cell: Cell) ->
     if limit is not None:
         if limit["max_spend_usd"] == 0 or limit["remaining_capacity"] == 0:
             return f"{limit['limit_id']} sets no room for this ad"
+    if spec.full_blocks:
+        return None if cell.outcomes and cell.spend else "no historical result to project"
     if score(request, spec, cell) is None:
         return "no positive result for the objective"
     return None
@@ -76,6 +79,40 @@ def ad_room(plan: Plan, cell: Cell) -> float:
     if limit["remaining_capacity"] is not None and cell.cost_per_outcome:
         room = min(room, limit["remaining_capacity"] * cell.cost_per_outcome)
     return room
+
+
+def allocate_block(request: Request, spec: Spec, plan: Plan, candidates: list,
+                   scope_room: dict) -> None:
+    """Book at most one indivisible block at its signed price, or nothing.
+
+    Projected outcomes are the block price times historical outcomes per historical
+    dollar, rounded down.
+    """
+    best = None
+    for cell in candidates:
+        limit = plan.limits.get((cell.scope_id, cell.ad_id))
+        if limit is None or not limit["max_spend_usd"]:
+            continue
+        price = limit["max_spend_usd"]
+        projected = int(price * cell.outcomes / cell.spend + 1e-9)
+        option = {"ad_id": cell.ad_id, "scope_id": cell.scope_id, "price": price,
+                  "projected_outcomes": projected, "limit_id": limit["limit_id"],
+                  "affordable": price <= min(request.budget_usd, scope_room[cell.scope_id])}
+        if request.objective == "net_value":
+            value = value_per_outcome(request, spec, cell.ad_id)
+            option["net_value"] = None if value is None else round(projected * value - price, 2)
+            rank = option["net_value"] if (option["net_value"] or 0) > 0 else None
+        else:
+            rank = projected
+        plan.blocks.append(option)
+        if option["affordable"] and rank and (best is None or (rank, -price) > best[0]):
+            best = ((rank, -price), option)
+    if best:
+        option = best[1]
+        plan.allocations.append((option["ad_id"], option["scope_id"], option["price"]))
+        plan.unallocated = round(request.budget_usd - option["price"], 2)
+    else:
+        plan.unallocated = request.budget_usd
 
 
 def allocate(tools, request: Request, spec: Spec | None = None) -> Plan:
@@ -95,6 +132,9 @@ def allocate(tools, request: Request, spec: Spec | None = None) -> Plan:
             plan.blocked[key] = reason
         else:
             candidates.append(cell)
+    if spec.full_blocks:
+        allocate_block(request, spec, plan, candidates, scope_room)
+        return plan
     candidates.sort(key=lambda c: (-score(request, spec, c), -c.outcomes, c.rate or 0,
                                    c.scope_id, c.ad_id))
     remaining = request.budget_usd
