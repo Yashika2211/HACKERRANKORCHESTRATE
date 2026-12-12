@@ -90,9 +90,10 @@ class Tools:
                 if r["ad_id"] == ad_id and r["reported_on"] <= as_of]
         return sorted(rows, key=lambda r: (r["effective_on"], r["reported_on"], r["limit_id"]))
 
-    def active_limit(self, scope_id: str, ad_id: str, as_of: str) -> dict | None:
+    def active_limit(self, scope_id: str, ad_id: str, as_of: str,
+                     ignored: set | frozenset = frozenset()) -> dict | None:
         """The latest version already in effect; it supersedes earlier ones."""
-        live = [r for r in self.limit_history(scope_id, ad_id, as_of) if r["effective_on"] <= as_of]
+        live = [r for r in self.limit_history(scope_id, ad_id, as_of) if r["effective_on"] <= as_of and r["limit_id"] not in ignored]
         return live[-1] if live else None
 
     def comparisons(self, delivery_ids: set[str], as_of: str) -> dict[str, list[dict]]:

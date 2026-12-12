@@ -124,7 +124,7 @@ def allocate(tools, request: Request, spec: Spec | None = None) -> Plan:
     candidates = []
     for cell in plan.cells:
         key = (cell.scope_id, cell.ad_id)
-        limit = tools.active_limit(cell.scope_id, cell.ad_id, request.as_of)
+        limit = tools.active_limit(cell.scope_id, cell.ad_id, request.as_of, spec.ignored_limits)
         if limit:
             plan.limits[key] = limit
         reason = block_reason(tools, request, spec, plan, cell)

@@ -51,3 +51,4 @@ class Spec:
     shared_caps: list = field(default_factory=list)        # [{"ad_ids": [...], "max_usd": x}]
     full_blocks: bool = False                              # pick at most one whole block
     excluded_ads: dict = field(default_factory=dict)       # (scope_id, ad_id) -> reason
+    ignored_limits: set = field(default_factory=set)       # limit_ids not approved for this booking
